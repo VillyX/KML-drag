@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KML Viewer - OpenLayers</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        html, body {
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', sans-serif;
+            overflow: hidden; 
+        }
+        .ol-map {
+            width: 100%;
+            height: 100%;
+        }
+        .ol-viewport {
+            position: relative;
+        }
+        #map-container {
+            background: #eee;
+            border-radius: 0 0.65rem 0.65rem 0;
+        }
+        .drag-hover {
+            border-color: #4f46e5 !important;
+            background-color: #eef2ff !important;
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/ol@v8.2.0/dist/ol.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@v8.2.0/ol.css">
+</head>
+<body>
+    <div id="app" class="h-screen w-screen flex flex-col items-center justify-center p-4 bg-gray-50">
+        
+        <div id="custom-modal" class="hidden fixed inset-0 bg-gray-900 bg-opacity-70 flex items-center justify-center z-[10000] p-4 backdrop-blur-sm">
+            <div class="bg-white p-6 rounded-xl shadow-2xl w-full max-w-sm transform transition-all duration-300 scale-100">
+                <h3 id="modal-title" class="text-xl font-extrabold text-indigo-700 mb-3 border-b pb-2"></h3>
+                <p id="modal-message" class="text-sm text-gray-600 mb-6"></p>
+                <button onclick="document.getElementById('custom-modal').classList.add('hidden')"
+                        class="w-full px-4 py-3 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 transition shadow-lg">
+                    Close
+                </button>
+            </div>
+        </div>
+        
+        <div class="flex flex-col md:flex-row w-full max-w-7xl h-full md:max-h-[90vh] bg-white rounded-xl shadow-2xl overflow-hidden">
+            
+            <div id="controls-box" class="p-4 md:p-6 w-full md:w-80 flex-shrink-0 border-b md:border-b-0 md:border-r border-gray-100 space-y-4">
+                <h1 class="text-2xl font-bold text-gray-800">OpenLayers KML</h1>
+                <p class="text-sm text-gray-500">
+                    Robust map viewer using OpenLayers for the map base (OpenStreetMap) and KML parsing.
+                </p>
+
+                <div id="drop-area" class="border-2 border-dashed border-gray-300 rounded-lg p-4 text-center transition duration-300">
+                    <p class="text-sm text-gray-500 mb-2 font-medium">Drop a **.kml** file here</p>
+                    <input id="file-input" type="file" accept=".kml" class="hidden" />
+                    <button onclick="document.getElementById('file-input').click()"
+                            class="w-full px-3 py-2 bg-indigo-500 text-white text-sm rounded-lg hover:bg-indigo-600 transition shadow-md">
+                        Select KML File
+                    </button>
+                </div>
+
+                <div id="status-message" class="text-sm font-medium text-gray-600 h-8 flex items-center">Map initializing...</div>
+
+                <div id="actions" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100">
+                    <button id="fit-btn" disabled class="flex-1 px-3 py-2 text-sm font-medium rounded-lg text-gray-700 bg-gray-100 hover:bg-gray-200 transition disabled:opacity-50">
+                        Zoom to KML
+                    </button>
+                    <button id="clear-btn" disabled class="flex-1 px-3 py-2 text-sm font-medium rounded-lg text-red-600 bg-red-100 hover:bg-red-200 transition disabled:opacity-50">
+                        Clear Layer
+                    </button>
+                </div>
+
+                <p id="drag-tip" class="text-xs text-gray-500 pt-2 border-t border-gray-100">
+                    Use mouse or touch to pan and zoom the map. **Drag KML features to move them.**
+                </p>
+            </div>
+
+            <div id="map-container" class="flex-1 w-full h-full">
+                <div id="map" class="ol-map w-full h-full"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { Map, View, source, layer, format, style, interaction } = ol;
+        const { OSM, Vector: VectorSource } = source;
+        const { Tile, Vector: VectorLayer } = layer;
+        const { KML } = format;
+        const { Style, Stroke, Fill, Circle } = style;
+        const { Translate } = interaction;
+
+        const fileInput = document.getElementById('file-input');
+        const fitBtn = document.getElementById('fit-btn');
+        const clearBtn = document.getElementById('clear-btn');
+        const statusMessage = document.getElementById('status-message');
+        const dropArea = document.getElementById('drop-area');
+
+        let map;
+        let kmlLayer;
+
+        const kmlStyle = new Style({
+            fill: new Fill({ color: 'rgba(59, 130, 246, 0.5)' }), 
+            stroke: new Stroke({ color: '#1e40af', width: 3 }),
+            image: new Circle({
+                radius: 7,
+                fill: new Fill({ color: '#1e40af' }),
+                stroke: new Stroke({ color: '#ffffff', width: 1 })
+            })
+        });
+
+        function initMap() {
+            const kmlSource = new VectorSource();
+            
+            kmlLayer = new VectorLayer({
+                source: kmlSource,
+                style: kmlStyle
+            });
+
+            map = new Map({
+                target: 'map',
+                layers: [
+                    new Tile({ source: new OSM() }),
+                    kmlLayer,
+                ],
+                view: new View({
+                    center: [0, 0],
+                    zoom: 2,
+                    minZoom: 2,
+                    maxZoom: 18,
+                }),
+            });
+            
+            const translateInteraction = new Translate({ layers: [kmlLayer] });
+            map.addInteraction(translateInteraction);
+
+            statusMessage.textContent = "Map Ready. Load a KML file. Drag features to move them.";
+            setupEventListeners();
+        }
+
+        async function loadKmlData(kmlText) {
+            statusMessage.textContent = "Parsing KML data...";
+            
+            const kmlFormat = new KML();
+            const vectorSource = kmlLayer.getSource();
+
+            try {
+                const features = kmlFormat.readFeatures(kmlText, {
+                    dataProjection: 'EPSG:4326', 
+                    featureProjection: 'EPSG:3857' 
+                });
+
+                if (features.length === 0) {
+                     throw new Error("No features found in the KML file.");
+                }
+                
+                vectorSource.clear(true); 
+                vectorSource.addFeatures(features);
+
+                statusMessage.textContent = `Loaded ${features.length} features. Drag them to move.`;
+                fitToKmlBounds();
+
+            } catch (error) {
+                console.error("KML Loading Error:", error);
+                showModal("KML Load Error", `Failed to load or parse KML: ${error.message}. Please check file format.`);
+                vectorSource.clear(true);
+                fitBtn.disabled = true;
+                clearBtn.disabled = true;
+            }
+        }
+
+        function fitToKmlBounds() {
+            const extent = kmlLayer.getSource().getExtent();
+            
+            if (extent[0] !== Infinity) {
+                map.getView().fit(extent, {
+                    size: map.getSize(),
+                    padding: [50, 50, 50, 50],
+                    duration: 1000
+                });
+                fitBtn.disabled = false;
+                clearBtn.disabled = false;
+            } else {
+                fitBtn.disabled = true;
+                clearBtn.disabled = true;
+            }
+        }
+
+        async function handleFile(file) {
+            statusMessage.textContent = `Reading ${file.name}...`;
+
+            try {
+                const text = await file.text();
+                loadKmlData(text);
+            } catch (error) {
+                console.error("File processing error:", error);
+                showModal("File Read Error", `Could not read the file: ${error.message}.`);
+                statusMessage.textContent = "File reading failed.";
+            }
+        }
+
+        function clearLayer() {
+            kmlLayer.getSource().clear(true);
+            map.getView().animate({ center: [0, 0], zoom: 2, duration: 500 });
+            statusMessage.textContent = "Layer cleared. Load a KML file.";
+            fitBtn.disabled = true;
+            clearBtn.disabled = true;
+        }
+
+        function setupEventListeners() {
+            fitBtn.addEventListener('click', fitToKmlBounds);
+            clearBtn.addEventListener('click', clearLayer);
+
+            fileInput.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (file) handleFile(file);
+                e.target.value = ''; 
+            });
+            
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                dropArea.addEventListener(eventName, preventDefaults, false);
+                document.body.addEventListener(eventName, preventDefaults, false); 
+            });
+
+            function preventDefaults (e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+
+            ['dragenter', 'dragover'].forEach(eventName => {
+                dropArea.addEventListener(eventName, () => dropArea.classList.add('drag-hover'), false);
+            });
+
+            ['dragleave', 'drop'].forEach(eventName => {
+                dropArea.addEventListener(eventName, () => dropArea.classList.remove('drag-hover'), false);
+            });
+
+            dropArea.addEventListener('drop', (e) => {
+                const dt = e.dataTransfer;
+                const file = dt.files[0];
+                if (file && file.name.toLowerCase().endsWith('.kml')) handleFile(file);
+                else if (file) showModal("Unsupported File", "Please drop a .kml file.");
+            }, false);
+            
+            window.addEventListener('resize', () => {
+                if (map) map.updateSize();
+            });
+        }
+
+        function showModal(title, message) {
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-message').textContent = message;
+            document.getElementById('custom-modal').classList.remove('hidden');
+        }
+
+        window.onload = initMap;
+    </script>
+</body>
+</html>
